@@ -2,7 +2,7 @@ import type { FormControl } from "../control/FormControl.js";
 import type { AnyComponentAdapter } from "../component/ComponentAdapter.js";
 import { readElement } from "../component/shape.js";
 import type { ElementKind, ItemKind } from "../element/types.js";
-import type { ElementAdapter } from "../element/adapter.js";
+import { ElementAdapter } from "../element/adapter.js";
 import type { ElementSnapshot } from "../element/snapshots.js";
 import { PayloadError, ToPayloadError, type PayloadErrorReason } from "../errors.js";
 import type { ControlValueFor } from "../kind/types.js";
@@ -71,7 +71,7 @@ export class TypedForm<Payload, Shapes extends FieldShapes<Payload>> {
     return this.state.controls as unknown as ControlsOf<Payload, Shapes>;
   }
 
-  /** The adapter of a field, for the framework package to render it. */
+  /** The adapter of a field, for the framework package. */
   adapterOf(field: keyof Payload): AnyComponentAdapter {
     return this.config.fields[field].Adapter;
   }
@@ -204,7 +204,8 @@ export class TypedForm<Payload, Shapes extends FieldShapes<Payload>> {
   }
 
   private read(field: keyof Payload, element: unknown): ElementAdapter<ElementSnapshot> {
-    return readElement(this.adapterOf(field), element);
+    // The store has already read it.
+    return element instanceof ElementAdapter ? element : readElement(this.adapterOf(field), element);
   }
 
   /** A form with these controls instead, once the subscriptions have run. `this` when they are the same ones. */

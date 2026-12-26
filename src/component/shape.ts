@@ -5,19 +5,20 @@ import { UnsupportedTypeError } from "../errors.js";
 import type { AnyComponentAdapter } from "./ComponentAdapter.js";
 import { kindByType, type FieldsetType, type KindForType } from "./types.js";
 
-/** What the core needs to know of a field: its kind, whether it is a list, the element that it reads and what its `render` takes. */
+/** What the core needs to know of a field: its kind, whether it is a list, the element that it reads, and its adapter. */
 export interface FieldShape {
   readonly kind: ElementKind;
   readonly array: boolean;
   readonly element: unknown;
-  readonly context: unknown;
+  /** For the framework package, which knows what else its adapters have. */
+  readonly adapter: unknown;
 }
 
-interface Shape<Kind extends ElementKind, IsArray extends boolean, Element, Context> {
+interface Shape<Kind extends ElementKind, IsArray extends boolean, Element, Adapter> {
   readonly kind: Kind;
   readonly array: IsArray;
   readonly element: Element;
-  readonly context: Context;
+  readonly adapter: Adapter;
 }
 
 /** The shape of a field, inferred from its adapter. `shapeOf` does the same at runtime. */
@@ -25,12 +26,11 @@ export type ShapeOf<Adapter> = Adapter extends {
   readonly tag: infer Tag;
   readonly componentEntries: infer Entries;
   read(element: infer Element): unknown;
-  render(context: infer Context): unknown;
 }
   ? Tag extends "textarea"
-    ? Shape<ElementKind.Textarea, false, Element, Context>
+    ? Shape<ElementKind.Textarea, false, Element, Adapter>
     : Entries extends { readonly type: infer Type extends FieldsetType }
-      ? Shape<KindForType<Type>, Tag extends "fieldset" ? (Type extends "radio" ? false : true) : false, Element, Context>
+      ? Shape<KindForType<Type>, Tag extends "fieldset" ? (Type extends "radio" ? false : true) : false, Element, Adapter>
       : never
   : never;
 
