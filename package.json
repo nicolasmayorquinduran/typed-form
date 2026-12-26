@@ -2,6 +2,15 @@
   "name": "@developing-out-of-curiosity-ts/typed-form",
   "version": "0.0.1",
   "description": "Framework-agnostic TypeScript library for form state, validation, and payload construction",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nicolasmayorquinduran/typed-form.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -15,6 +24,7 @@
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "prepare": "npm run build",
+    "prepublishOnly": "npm run typecheck && npm run test:run",
     "test": "vitest",
     "test:run": "vitest run",
     "typecheck": "tsc --noEmit"
