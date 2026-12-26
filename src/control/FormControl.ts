@@ -200,7 +200,7 @@ export abstract class FormControl<Kind extends ElementKind> {
   /**
    * Takes a new snapshot of an element. The first one sets `initialControlValue` unless `patchControlValue`
    * or `setInitialControlValue` already did. Groups match the adapter to an option by `value`, and append unknown values.
-   * Throws when the snapshot's `type`/`multiple` does not match the declared kind.
+   * Throws when the snapshot's `type`/`multiple` does not match the field's kind.
    */
   update(adapter: AdapterFor<Kind>): this {
     this.checkKind(adapter);

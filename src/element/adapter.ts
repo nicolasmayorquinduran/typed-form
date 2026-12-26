@@ -1,8 +1,8 @@
-import type { ElementSnapshot, InputSnapshot, SelectSnapshot, TextareaSnapshot } from "./snapshots.js";
+import type { ElementSnapshot } from "./snapshots.js";
 
 /**
- * Framework features that the form keeps through an adapter. The framework implements it
- * (for example `focus: (o) => ref.current?.focus(o)`). Used only for imperative commands.
+ * What the form can do with a live element. Created from the field's `ComponentAdapter`. Used only for
+ * imperative commands.
  */
 export interface ElementHandle {
   focus(options?: FocusOptions): void;
@@ -10,8 +10,8 @@ export interface ElementHandle {
 }
 
 /**
- * Immutable adapter: a frozen snapshot plus an optional handle to the live element. Provided by
- * the core; framework packages only build snapshots and handles. An adapter without a handle
+ * One reading of an element: a frozen snapshot plus an optional handle to the live element. The form creates
+ * it with the field's `ComponentAdapter`; framework packages never do. An adapter without a handle
  * holds a value that no element has been given for yet (for example after `setControlValue` before
  * the first render).
  */
@@ -60,22 +60,4 @@ function freezeCopy<Snapshot extends ElementSnapshot>(snapshot: Snapshot): Snaps
     ...("options" in snapshot && { options: Object.freeze(snapshot.options.map((option) => Object.freeze({ ...option }))) }),
   };
   return Object.freeze({ ...snapshot, ...lists } as Snapshot);
-}
-
-export type InputAdapter = ElementAdapter<InputSnapshot>;
-export type TextareaAdapter = ElementAdapter<TextareaSnapshot>;
-export type SelectAdapter = ElementAdapter<SelectSnapshot>;
-
-/** The element type a framework uses for each tag (for example `{ input: HTMLInputElement; ... }`). */
-export interface ElementsByTag {
-  readonly input: unknown;
-  readonly textarea: unknown;
-  readonly select: unknown;
-}
-
-/** Supplied by a framework package: one reader per tag, turning its element into an adapter. */
-export interface FrameworkAdapters<Elements extends ElementsByTag> {
-  input(element: Elements["input"]): InputAdapter;
-  textarea(element: Elements["textarea"]): TextareaAdapter;
-  select(element: Elements["select"]): SelectAdapter;
 }

@@ -1,9 +1,10 @@
 import type { FormControl } from "../control/FormControl.js";
-import type { ElementKind, ElementTag, ItemKind } from "../element/types.js";
-import type { ElementAdapter, ElementsByTag, FrameworkAdapters } from "../element/adapter.js";
+import type { AnyComponentAdapter } from "../component/ComponentAdapter.js";
+import { readElement } from "../component/shape.js";
+import type { ElementKind, ItemKind } from "../element/types.js";
+import type { ElementAdapter } from "../element/adapter.js";
 import type { ElementSnapshot } from "../element/snapshots.js";
 import { PayloadError, ToPayloadError, type PayloadErrorReason } from "../errors.js";
-import { kinds } from "../kind/registry.js";
 import type { ControlValueFor } from "../kind/types.js";
 import { ValidationResultEnum, type ItemKey } from "../validation/types.js";
 import { combineResults } from "../validation/ValidationsTemplate.js";
@@ -12,10 +13,10 @@ import { createState, isArrayControl, settle, type AnyArrayControl, type AnyCont
 import type {
   ArrayFieldOf,
   ControlsOf,
-  ElementFor,
   FieldValueOf,
   FieldValues,
-  FieldConfigOf,
+  FieldAdapters,
+  FieldsConfig,
   FieldShapes,
   FocusInvalidResult,
   ItemKeyArg,
@@ -38,14 +39,14 @@ import type {
  * After any change, the subscriptions of the fields that depend on it run before the new form is
  * returned, until nothing else changes. They can never see a half-updated form. Validation never uses the payload: only `getPayload` and `getPartialPayload` call `toPayload`.
  *
- * Create it with `createTypedForm`, which infers `Elements` and `Shapes`.
+ * Create it with `createTypedForm`, which infers `Shapes`.
  */
-export class TypedForm<Payload, Elements extends ElementsByTag, Shapes extends FieldShapes<Payload>> {
+export class TypedForm<Payload, Shapes extends FieldShapes<Payload>> {
   private readonly state: FormState;
 
   /** `state` is only given when a form copies itself. */
   constructor(
-    private readonly config: TypedFormConfig<Payload, Elements, Shapes>,
+    private readonly config: TypedFormConfig<Payload, Shapes>,
     state?: FormState,
   ) {
     this.state = state ?? createState(config);
@@ -70,6 +71,11 @@ export class TypedForm<Payload, Elements extends ElementsByTag, Shapes extends F
     return this.state.controls as unknown as ControlsOf<Payload, Shapes>;
   }
 
+  /** The adapter of a field, for the framework package to render it. */
+  adapterOf(field: keyof Payload): AnyComponentAdapter {
+    return this.config.fields[field].Adapter;
+  }
+
   /**
    * The complete payload, or a `PayloadError` (returned, not thrown) with every reason why it cannot be
    * created: the rules that fail, such as `required`, and the values that `toPayload` could not convert.
@@ -88,10 +94,10 @@ export class TypedForm<Payload, Elements extends ElementsByTag, Shapes extends F
 
   // ---- State changes
 
-  /** Adapts the element with the reader for its kind's tag, then updates that field's control. */
+  /** Reads the element with the field's adapter, then updates that field's control. */
   updateField<K extends keyof Payload>(
     field: K,
-    element: ElementFor<Payload, Elements, Shapes, K>,
+    element: Shapes[K]["element"],
     ...key: ItemKeyArg<Shapes[K]>
   ): this {
     return this.changeField(field, (control) => control.update(...key, this.read(field, element)));
@@ -103,7 +109,7 @@ export class TypedForm<Payload, Elements extends ElementsByTag, Shapes extends F
    */
   removeElement<K extends keyof Payload>(
     field: K,
-    ...[target]: RemovedElementArg<Shapes[K], ElementFor<Payload, Elements, Shapes, K>>
+    ...[target]: RemovedElementArg<Shapes[K], Shapes[K]["element"]>
   ): this {
     const isElement = target !== undefined && !isArrayControl(this.controlOf(field));
     return this.changeField(field, (control) => control.removeElement(isElement ? this.read(field, target) : target));
@@ -197,12 +203,8 @@ export class TypedForm<Payload, Elements extends ElementsByTag, Shapes extends F
     return this.state.controls[field as string] as AnyControl;
   }
 
-  /** The adapter of an element, from the reader for its field's tag. */
   private read(field: keyof Payload, element: unknown): ElementAdapter<ElementSnapshot> {
-    const { tag } = kinds[this.config.fields[field].kind];
-    // `ElementFor` already checked that the element is the one that this reader takes.
-    const readers = this.config.adapters as Readonly<Record<ElementTag, (element: unknown) => ElementAdapter<ElementSnapshot>>>;
-    return readers[tag](element);
+    return readElement(this.adapterOf(field), element);
   }
 
   /** A form with these controls instead, once the subscriptions have run. `this` when they are the same ones. */
@@ -257,25 +259,22 @@ interface Conversion {
 }
 
 /**
- * You give `Payload`; TypeScript infers `Elements` and the kind of every field. TypeScript can't infer
- * some type arguments while others are given in the same call, hence the extra `()`.
- *
- * To declare `fields` separately, use `satisfies FieldsConfig<Payload>`: a type annotation would
- * lose each field's kind.
+ * You give `Payload`; TypeScript infers the kind of every field from its adapter. TypeScript can't infer some type
+ * arguments while others are given in the same call, hence the extra `()`.
  */
 export function createTypedForm<Payload>() {
-  return <
-    Elements extends ElementsByTag,
-    Kinds extends { readonly [K in keyof Payload]-?: ElementKind },
-    Arrays extends { readonly [K in keyof Kinds]?: unknown },
-    // `kind` and `array` are inferred one by one, before TypeScript looks at the functions. That is how
-    // `subscriptions` knows the type of every field, even when it is written before `fields`.
-  >(config: {
-    readonly adapters: FrameworkAdapters<Elements>;
-    readonly fields: { readonly [K in keyof Kinds]: { readonly kind: Kinds[K] } } & {
-      readonly [K in keyof Arrays]: { readonly array?: Arrays[K] };
-    } & { readonly [K in keyof Payload]-?: FieldConfigOf<Payload, K, ShapesOf<Payload, Kinds, Arrays>> };
-    readonly subscriptions?: Subscriptions<Payload, ShapesOf<Payload, Kinds, Arrays>>;
-  }): TypedForm<Payload, Elements, ShapesOf<Payload, Kinds, Arrays>> =>
-    new TypedForm(config as TypedFormConfig<Payload, Elements, ShapesOf<Payload, Kinds, Arrays>>);
+  return <Adapters extends FieldAdapters<Payload>>(config: {
+    readonly fields: FieldsConfig<Payload, Adapters>;
+    readonly subscriptions?: Subscriptions<Payload, ShapesOf<Payload, Adapters>>;
+  }): TypedForm<Payload, ShapesOf<Payload, Adapters>> =>
+    new TypedForm(config as unknown as TypedFormConfig<Payload, ShapesOf<Payload, Adapters>>);
+}
+
+/**
+ * Declares the fields apart from the form, for example to use them in several forms. Without it, TypeScript
+ * wouldn't know what each `toPayload` receives.
+ */
+export function defineFields<Payload>() {
+  return <Adapters extends FieldAdapters<Payload>>(fields: FieldsConfig<Payload, Adapters>): FieldsConfig<Payload, Adapters> =>
+    fields;
 }

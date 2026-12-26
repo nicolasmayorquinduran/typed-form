@@ -1,5 +1,6 @@
+import type { AnyComponentAdapter } from "../component/ComponentAdapter.js";
+import { shapeOf } from "../component/shape.js";
 import type { ElementKind, ItemKind } from "../element/types.js";
-import type { ElementsByTag } from "../element/adapter.js";
 import { FormArrayControl } from "../control/FormArrayControl.js";
 import { deepEqual } from "../equality.js";
 import { SubscriptionLoopError } from "../errors.js";
@@ -56,8 +57,8 @@ export interface FormState {
 }
 
 /** The state of a new form: a control without element for each field, once the subscriptions have run. */
-export function createState<Payload, Elements extends ElementsByTag, Shapes extends FieldShapes<Payload>>(
-  config: TypedFormConfig<Payload, Elements, Shapes>,
+export function createState<Payload, Shapes extends FieldShapes<Payload>>(
+  config: TypedFormConfig<Payload, Shapes>,
 ): FormState {
   const fields = Object.entries(config.fields as Readonly<Record<string, AnyFieldConfig>>);
   const controls = Object.fromEntries(fields.map(([name, field]) => [name, createFieldControl(name, field)]));
@@ -66,15 +67,15 @@ export function createState<Payload, Elements extends ElementsByTag, Shapes exte
 }
 
 interface AnyFieldConfig {
-  readonly kind: ElementKind;
-  readonly array?: boolean;
+  readonly Adapter: AnyComponentAdapter;
   readonly rules?: object;
   readonly arrayRules?: object;
   readonly customRules?: readonly never[];
 }
 
 function createFieldControl(name: string, field: AnyFieldConfig): AnyControl {
-  const { kind, array = false, rules = {}, arrayRules = {}, customRules } = field;
+  const { kind, array } = shapeOf(field.Adapter);
+  const { rules = {}, arrayRules = {}, customRules } = field;
   const control = array
     ? new FormArrayControl([], { kind: kind as ItemKind, name, rules, arrayRules, customRules })
     : createControl(rules, { kind, name, customRules } as ControlInit<ElementKind>);

@@ -8,7 +8,7 @@ export interface ElementSnapshotBase {
 
 /** Every input type shares this shape; each kind's control reads only the properties it needs. */
 export interface InputSnapshot extends ElementSnapshotBase {
-  /** The `type` attribute, checked against the field's declared kind. */
+  /** The `type` attribute, checked against the field's kind. */
   readonly type: string;
   readonly value: string;
   /** From `element.validity.badInput`. */
@@ -28,7 +28,7 @@ export interface OptionSnapshot {
 }
 
 export interface SelectSnapshot extends ElementSnapshotBase {
-  /** Checked against the field's declared kind (`select` or `select:multiple`). */
+  /** Checked against the field's kind (`select` or `select:multiple`). */
   readonly multiple: boolean;
   readonly options: readonly OptionSnapshot[];
 }
