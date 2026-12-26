@@ -1,5 +1,5 @@
 import type { ElementSnapshot, InputSnapshot, SelectSnapshot, TextareaSnapshot } from "../element/snapshots.js";
-import type { FieldsetType, InputType, SelectType } from "./types.js";
+import type { FieldsetType, InputType, SelectType, SnapshotForType } from "./types.js";
 
 /**
  * Everything a framework does with the component of a field: it renders it, reads its element and focuses it.
@@ -77,7 +77,7 @@ export abstract class SelectComponentAdapter<Type extends SelectType, Element, C
  */
 export abstract class FieldsetComponentAdapter<Type extends FieldsetType, Element, Context, Output> extends ComponentAdapter<
   { readonly type: Type },
-  ElementSnapshot,
+  SnapshotForType<Type>,
   Element,
   Context,
   Output

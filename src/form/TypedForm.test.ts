@@ -5,7 +5,7 @@ import {
   SelectComponentAdapter,
   TextareaComponentAdapter,
 } from "../component/ComponentAdapter.js";
-import type { FieldsetType, InputType, SelectType } from "../component/types.js";
+import type { FieldsetType, InputType, SelectType, SnapshotForType } from "../component/types.js";
 import type { ElementHandle } from "../element/adapter.js";
 import type { InputSnapshot, SelectSnapshot, TextareaSnapshot } from "../element/snapshots.js";
 import { ElementKind } from "../element/types.js";
@@ -48,7 +48,7 @@ class Select<Type extends SelectType> extends SelectComponentAdapter<Type, Eleme
 }
 
 class Fieldset<Type extends FieldsetType> extends FieldsetComponentAdapter<Type, Elements["input"], null, string> {
-  read({ focus: _focus, blur: _blur, ...snapshot }: Elements["input"]) { return snapshot; }
+  read({ focus: _focus, blur: _blur, ...snapshot }: Elements["input"]) { return snapshot as SnapshotForType<Type>; }
   focus(element: Elements["input"], options?: FocusOptions) { element.focus?.(options); }
   blur(element: Elements["input"]) { element.blur?.(); }
   render() { return "fieldset"; }

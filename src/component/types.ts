@@ -1,3 +1,4 @@
+import type { InputSnapshot, SelectSnapshot, TextareaSnapshot } from "../element/snapshots.js";
 import { ElementKind } from "../element/types.js";
 
 /**
@@ -38,3 +39,10 @@ export type InputType = Exclude<FieldsetType, "radio" | "textarea" | SelectType>
 export type SelectType = "select-one" | "select-multiple";
 
 export type KindForType<Type extends FieldsetType> = (typeof kindByType)[Type];
+
+/** What an adapter reads from an element of this `type`. */
+export type SnapshotForType<Type extends FieldsetType> = Type extends SelectType
+  ? SelectSnapshot
+  : Type extends "textarea"
+    ? TextareaSnapshot
+    : InputSnapshot;

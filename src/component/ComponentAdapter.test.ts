@@ -4,7 +4,7 @@ import type { FormControl } from "../control/FormControl.js";
 import type { ElementSnapshot, InputSnapshot, SelectSnapshot, TextareaSnapshot } from "../element/snapshots.js";
 import { ElementKind } from "../element/types.js";
 import { UnsupportedTypeError } from "../errors.js";
-import { createTypedForm } from "../form/TypedForm.js";
+import { createTypedForm, defineFields } from "../form/TypedForm.js";
 import {
   FieldsetComponentAdapter,
   InputComponentAdapter,
@@ -13,7 +13,7 @@ import {
   type AnyComponentAdapter,
 } from "./ComponentAdapter.js";
 import { readElement, shapeOf, type ShapeOf } from "./shape.js";
-import { kindByType, type FieldsetType, type InputType, type SelectType } from "./types.js";
+import { kindByType, type FieldsetType, type InputType, type SelectType, type SnapshotForType } from "./types.js";
 
 // A small "framework": its elements hold their snapshot
 
@@ -50,8 +50,13 @@ class Select<Type extends SelectType> extends SelectComponentAdapter<Type, FakeE
   render = (label: string) => label;
 }
 
-class Fieldset<Type extends FieldsetType> extends FieldsetComponentAdapter<Type, FakeElement<ElementSnapshot>, string, string> {
-  read = read<ElementSnapshot>;
+class Fieldset<Type extends FieldsetType> extends FieldsetComponentAdapter<
+  Type,
+  FakeElement<SnapshotForType<Type>>,
+  string,
+  string
+> {
+  read = read<SnapshotForType<Type>>;
   focus = focus;
   blur = blur;
   render = (label: string) => label;
@@ -235,6 +240,35 @@ describe("the types of a field, inferred from its adapter", () => {
     new Input({ type: "radio" });
     // @ts-expect-error the type must be known when it compiles
     new Input({ type: "text" as string });
+  });
+
+  it("rejects a field that the payload doesn't have", () => {
+    const name = { Adapter: new Input({ type: "text" }), toPayload: () => "Ada" };
+    // @ts-expect-error `surname` is not in the payload
+    createTypedForm<{ name: string }>()({ fields: { name, surname: name } });
+    // @ts-expect-error neither when the fields are apart
+    defineFields<{ name: string }>()({ name, surname: name });
+  });
+
+  it("rejects an adapter whose type could be one of several", () => {
+    const type = "text" as "text" | "number";
+    const toPayload = () => "Ada";
+    // @ts-expect-error it would accept the rules of a text and of a number
+    createTypedForm<{ name: string }>()({ fields: { name: { Adapter: new Input({ type }), toPayload } } });
+    const select = "select-one" as "select-one" | "select-multiple";
+    // @ts-expect-error the same in a select
+    createTypedForm<{ name: string }>()({ fields: { name: { Adapter: new Select({ type: select }), toPayload } } });
+  });
+
+  it("rejects a fieldset that reads another element", () => {
+    class Wrong extends FieldsetComponentAdapter<"email", FakeElement<SelectSnapshot>, string, string> {
+      // @ts-expect-error an email is read from an input, not from a select
+      read = read<SelectSnapshot>;
+      focus = focus;
+      blur = blur;
+      render = (label: string) => label;
+    }
+    expect(Wrong).toBeTypeOf("function");
   });
 
   it("any adapter fits AnyComponentAdapter", () => {

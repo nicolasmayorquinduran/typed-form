@@ -56,8 +56,16 @@ export type FieldConfigOf<Payload, K extends keyof Payload, Shape extends FieldS
 export type FieldsConfig<Payload, Adapters extends FieldAdapters<Payload>> = {
   readonly [K in keyof Adapters]: { readonly Adapter: Adapters[K] };
 } & {
-  readonly [K in keyof Payload]-?: FieldConfigOf<Payload, K, ShapeOf<Adapters[K]>>;
+  readonly [K in keyof Payload]-?: FieldConfigOf<Payload, K, ShapeOf<Adapters[K]>> & OneKind<ShapeOf<Adapters[K]>["kind"]>;
+} & {
+  // A field that the payload doesn't have.
+  readonly [K in Exclude<keyof Adapters, keyof Payload>]: never;
 };
+
+/** Rejects an adapter whose `type` could be one of several: its field would accept the rules of all of them. */
+type OneKind<Kind extends ElementKind> = IsUnion<Kind> extends true ? { readonly Adapter: never } : unknown;
+
+type IsUnion<T, Whole = T> = [T] extends [never] ? false : T extends unknown ? ([Whole] extends [T] ? false : true) : never;
 
 export type KindOf<Field> = Field extends { readonly kind: infer Kind extends ElementKind } ? Kind : never;
 
