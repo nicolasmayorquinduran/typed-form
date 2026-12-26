@@ -18,7 +18,7 @@ export type ShapesOf<Payload, Adapters extends FieldAdapters<Payload>> = {
 };
 
 export interface FieldConfig<Payload, K extends keyof Payload, Kind extends ElementKind> {
-  /** Renders the field and reads its element. The field's kind is inferred from it. */
+  /** Reads the element of the field. The field's kind is inferred from it. */
   readonly Adapter: AnyComponentAdapter;
   /** Only array fields have rules about the list. */
   readonly arrayRules?: never;
@@ -34,7 +34,7 @@ export interface FieldConfig<Payload, K extends keyof Payload, Kind extends Elem
 
 /** A field with a fieldset, which repeats one kind: several emails, a list of checkboxes… */
 export interface ArrayFieldConfig<Payload, K extends keyof Payload, Kind extends ItemKind> {
-  /** Renders the list and reads the element of each item. */
+  /** Reads the element of each item. */
   readonly Adapter: AnyComponentAdapter;
   toPayload(data: ArrayControlData<Kind>): Payload[K];
   /** The rules of each item. */

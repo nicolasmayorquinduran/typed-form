@@ -26,32 +26,28 @@ interface Elements {
   readonly select: SelectSnapshot & Partial<ElementHandle>;
 }
 
-class Input<Type extends InputType> extends InputComponentAdapter<Type, Elements["input"], null, string> {
+class Input<Type extends InputType> extends InputComponentAdapter<Type, Elements["input"]> {
   read({ focus: _focus, blur: _blur, ...snapshot }: Elements["input"]) { return snapshot; }
   focus(element: Elements["input"], options?: FocusOptions) { element.focus?.(options); }
   blur(element: Elements["input"]) { element.blur?.(); }
-  render() { return "input"; }
 }
 
-class Textarea extends TextareaComponentAdapter<Elements["textarea"], null, string> {
+class Textarea extends TextareaComponentAdapter<Elements["textarea"]> {
   read({ focus: _focus, blur: _blur, ...snapshot }: Elements["textarea"]) { return snapshot; }
   focus(element: Elements["textarea"], options?: FocusOptions) { element.focus?.(options); }
   blur(element: Elements["textarea"]) { element.blur?.(); }
-  render() { return "textarea"; }
 }
 
-class Select<Type extends SelectType> extends SelectComponentAdapter<Type, Elements["select"], null, string> {
+class Select<Type extends SelectType> extends SelectComponentAdapter<Type, Elements["select"]> {
   read({ focus: _focus, blur: _blur, ...snapshot }: Elements["select"]) { return snapshot; }
   focus(element: Elements["select"], options?: FocusOptions) { element.focus?.(options); }
   blur(element: Elements["select"]) { element.blur?.(); }
-  render() { return "select"; }
 }
 
-class Fieldset<Type extends FieldsetType> extends FieldsetComponentAdapter<Type, Elements["input"], null, string> {
+class Fieldset<Type extends FieldsetType> extends FieldsetComponentAdapter<Type, Elements["input"]> {
   read({ focus: _focus, blur: _blur, ...snapshot }: Elements["input"]) { return snapshot as SnapshotForType<Type>; }
   focus(element: Elements["input"], options?: FocusOptions) { element.focus?.(options); }
   blur(element: Elements["input"]) { element.blur?.(); }
-  render() { return "fieldset"; }
 }
 
 const emptyInput: Elements["input"] = {

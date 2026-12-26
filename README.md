@@ -9,7 +9,7 @@
 
 ## Overview
 
-`typed-form` keeps form state, validation rules and payload construction in a pure TypeScript layer that knows nothing about the DOM or about any framework. A framework integration (React, Vue, Svelte, plain DOM) gives the library an adapter for each kind of component, which renders it and reads its element, and shows the immutable state it gets back.
+`typed-form` keeps form state, validation rules and payload construction in a pure TypeScript layer that knows nothing about the DOM or about any framework. A framework integration (React, Vue, Svelte, plain DOM) gives the library an adapter for each kind of component, which reads its element, and shows the immutable state it gets back.
 
 The library follows the browser's model: validation rules belong to the element kind, empty optional fields pass, and disabled fields are not validated. Every field is typed end to end, from its config through to the payload DTO.
 
@@ -29,7 +29,7 @@ npm install @developing-out-of-curiosity-ts/typed-form
 
 ### Boundary
 
-The library only takes elements in and gives immutable state out. It never reads a live element, never writes to one, and never detects mounting. The framework keeps controls in sync with its elements and decides how to render the state.
+The form only takes snapshots in and gives immutable state out. The [`FormStore`](#writing-a-framework-integration) around it remembers which elements are mounted, and reads them only through the adapter of their field. The library never detects mounting and never shows a value: the framework says when an element comes and goes, and decides how to render the state.
 
 ```
 framework event ──▶ component adapter reads a frozen snapshot ──▶ TypedForm / FormControl recalculate ──▶ new immutable state ──▶ framework renders
@@ -48,7 +48,7 @@ element ─▶ fields[name].Adapter.read(element) ─▶ ElementAdapter { snapsh
 
 | Layer | Knows about | Responsible for |
 |---|---|---|
-| **Framework package** | its own elements | one [component adapter](#component-adapters) per tag (`input`, `textarea`, `select`, `fieldset`), with its `render`, `read`, `focus` and `blur`; calling `updateField` / `removeElement`; rendering from the control's state and `attributes` |
+| **Framework package** | its own elements | one [component adapter](#component-adapters) per tag (`input`, `textarea`, `select`, `fieldset`), with its `read`, `focus` and `blur` (`typed-form/dom` has them for the DOM); telling the `FormStore` when elements mount, change and unmount; showing each field |
 | **`kinds`** (core, closed) | element kinds | the single list that gives each kind its tag, its `FormControl` subclass, and its rules and value types |
 | **`FormControl`** (core) | one field's kind | building its typed value and validation context, field state (touched, focused, initial value) |
 | **`ValidationsTemplate`** (core) | one value family | evaluating rules against the value type of its family (`string`, `number`, `boolean`…) |
@@ -165,7 +165,7 @@ If a snapshot's `type` (or a select's `multiple`) doesn't match the field's kind
 
 ```ts
 interface FieldConfig<Payload, K, Kind> {
-  Adapter: AnyComponentAdapter;                      // renders the field and reads its element; decides Kind
+  Adapter: AnyComponentAdapter;                      // reads the element of the field; decides Kind
   toPayload(data: ControlData<Kind>): Payload[K];    // required: converts the value to the DTO's type
   rules?: RulesFor<Kind>;                            // only the rules of this kind's validation set
   customRules?: CustomRule<Kind>[];                  // custom rules about this field
@@ -246,16 +246,16 @@ Each rule also receives every rule configured for the field, because some depend
 
 ### Component adapters
 
-A component adapter is everything a framework does with the component of a field. The core has one abstract class per tag: `InputComponentAdapter`, `TextareaComponentAdapter`, `SelectComponentAdapter` and `FieldsetComponentAdapter`.
+A component adapter is what the core needs to know of the component of a field: its kind, and how its element is read and focused. How it's shown is up to each framework. The core has one abstract class per tag: `InputComponentAdapter`, `TextareaComponentAdapter`, `SelectComponentAdapter` and `FieldsetComponentAdapter`.
 
 | Member | Written by | |
 |---|---|---|
 | `componentEntries` | the app, in the config | what decides the kind: its `type` (a textarea has none). It can't change while the form exists |
-| `render(context)` | the framework, or the app for its own component | the core never calls it. The framework decides what `context` is |
 | `read(element)` | the framework | the element's snapshot |
 | `focus(element, options?)`, `blur(element)` | the framework | act on the element |
+| `clear(element)` | the framework | empties an input when setting its value isn't enough, like chosen files. It does nothing by default |
 
-A framework package extends each class once. An app extends the framework's class and only writes `render`.
+A framework package extends each class once, and adds what it needs to show the field. See [Writing a framework integration](#writing-a-framework-integration).
 
 **An adapter never keeps an element or a value.** The same instance is shared by every form and every item that uses it, so its methods receive the element. In a fieldset that is each input, not the `<fieldset>`.
 
@@ -337,7 +337,7 @@ The immutable state of one field. It doesn't know about `Payload`.
 | `result` | `ValidationResultEnum` combining every field |
 | `isTouched`, `hasChanged` | `true` when at least one field is |
 | `controls` | one control per field, typed by its kind (a `FormArrayControl` for array fields) |
-| `adapterOf(field)` | the [component adapter](#component-adapters) of a field, for the framework package to render it |
+| `adapterOf(field)` | the [component adapter](#component-adapters) of a field, for the framework package |
 | `getPayload()` | the complete `Payload`, or a [`PayloadError`](#payload) with the reasons |
 | `getPartialPayload()` | always an object; fields that are invalid, or that `toPayload` couldn't convert, are `undefined` |
 | `updateField(field, element)` | reads the element with the field's adapter and updates that control |
@@ -592,37 +592,35 @@ try {
 
 ## Writing a framework integration
 
-A framework package extends the class of each tag, then calls the form from its event handlers. For example, the input of a DOM framework:
+The core holds the state, the elements and what happens with them. A framework package only decides how a field is shown, and it needs three things.
 
-```ts
-import { InputComponentAdapter, type InputType } from "@developing-out-of-curiosity-ts/typed-form";
+**1. Its adapters.** For the elements of a page, `typed-form/dom` already has them, with `read`, `focus` and `blur`: `DomInputAdapter`, `DomTextareaAdapter`, `DomSelectAdapter` and `DomFieldsetAdapter`. It is the only part of the library that knows the DOM. Extend them, and add what your framework needs to show the field. React, for example, adds a `render`:
 
-export class InputAdapter<Type extends InputType> extends InputComponentAdapter<Type, HTMLInputElement, InputContext, Output> {
-  read(el: HTMLInputElement) {
-    return {
-      disabled: el.disabled, type: el.type, value: el.value,
-      badInput: el.validity.badInput, checked: el.checked, files: [...(el.files ?? [])],
-    };
+```tsx
+import { DomInputAdapter } from "@developing-out-of-curiosity-ts/typed-form/dom";
+
+class ReactInputAdapter<Type extends InputType> extends DomInputAdapter<Type> {
+  render({ props, ui }: RenderContext<Type>): ReactNode {
+    return <input {...ui} {...props} />;
   }
-  focus(el: HTMLInputElement, options?: FocusOptions) { el.focus(options); }
-  blur(el: HTMLInputElement) { el.blur(); }
-  render(context: InputContext): Output { /* the framework's own <input> */ }
 }
 ```
 
-An app that has its own component only writes `render`:
+A framework with templates may add nothing. The types of the whole adapter are in `ShapeOf<Adapter>["adapter"]`.
 
-```ts
-class EmailAdapter extends InputAdapter<"email"> {
-  constructor() { super({ type: "email" }); }
-  override render(context: InputContext) { /* its component */ }
-}
-```
+**2. A `FormStore`**, with the current form. Connect `subscribe` and `getForm` with the state of the framework (`useSyncExternalStore`, a signal…), and call `sync` after each render: that is how the form knows that the app disabled an element or changed the options of a select.
 
-The integration is responsible for:
-- calling `updateField` when an element mounts or changes, and `removeElement` when it unmounts (including each option of a radio group, and each item of an array field);
-- storing each new form in the framework's state;
-- rendering each field from its control, spreading `control.attributes` onto the element.
+**3. A `FieldConnection` for each element**, from `store.connect(field, part?)`. `part` is the key of an item in a list, or the value of an option in a radio group.
+
+| Show | Call when |
+|---|---|
+| `attributes`: `name`, `type` and rules | `attach(element)`: it was mounted, **already with its value** |
+| `view`: its `value` or `checked` | `detach()`: it was unmounted |
+| `isInvalid`: touched and invalid | `changed(element)`, `focused()`, `blurred()`: its events |
+
+A component without a native element uses `attachTarget({ focus })` instead of `attach`, and `setValue(value)` instead of `changed`.
+
+`submitForm(store, onValid, onInvalid?)` gives the payload, or touches every field and focuses the first invalid one.
 
 ---
 
@@ -665,6 +663,11 @@ src/
     state.ts             # The controls of a form and its subscriptions
     reasons.ts           # Why a field has no payload
     TypedForm.ts         # TypedForm, createTypedForm, defineFields
+  store/                 # What every framework package shares
+    FormStore.ts         # The current form and its mounted elements, FieldConnection
+    element.ts           # What an element shows, and components without a native one
+    submitForm.ts
+  dom/                   # typed-form/dom: adapters for the elements of a page
 ```
 
 ---

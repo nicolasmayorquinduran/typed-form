@@ -27,47 +27,39 @@ const read = <Snapshot extends ElementSnapshot>(element: FakeElement<Snapshot>):
 const focus = (element: FakeElement<ElementSnapshot>, options?: FocusOptions) => element.focus(options);
 const blur = (element: FakeElement<ElementSnapshot>) => element.blur();
 
-class Input<Type extends InputType> extends InputComponentAdapter<Type, FakeElement<InputSnapshot>, string, string> {
+class Input<Type extends InputType> extends InputComponentAdapter<Type, FakeElement<InputSnapshot>> {
   read = read<InputSnapshot>;
   focus = focus;
   blur = blur;
-  render(label: string) {
-    return `${label}: ${this.componentEntries.type}`;
-  }
 }
 
-class Textarea extends TextareaComponentAdapter<FakeElement<TextareaSnapshot>, string, string> {
+class Textarea extends TextareaComponentAdapter<FakeElement<TextareaSnapshot>> {
   read = read<TextareaSnapshot>;
   focus = focus;
   blur = blur;
-  render = (label: string) => label;
 }
 
-class Select<Type extends SelectType> extends SelectComponentAdapter<Type, FakeElement<SelectSnapshot>, string, string> {
+class Select<Type extends SelectType> extends SelectComponentAdapter<Type, FakeElement<SelectSnapshot>> {
   read = read<SelectSnapshot>;
   focus = focus;
   blur = blur;
-  render = (label: string) => label;
 }
 
 class Fieldset<Type extends FieldsetType> extends FieldsetComponentAdapter<
   Type,
-  FakeElement<SnapshotForType<Type>>,
-  string,
-  string
+  FakeElement<SnapshotForType<Type>>
 > {
   read = read<SnapshotForType<Type>>;
   focus = focus;
   blur = blur;
-  render = (label: string) => label;
 }
 
-/** What an app writes: only its type and its render. */
+/** What a framework or an app adds to an adapter. The core knows nothing about it. */
 class CustomEmail extends Input<"email"> {
   constructor() {
     super({ type: "email" });
   }
-  override render(label: string) {
+  show(label: string) {
     return `custom ${label}`;
   }
 }
@@ -112,7 +104,7 @@ describe("the kind of a component adapter", () => {
   it("a subclass of the app keeps the kind of the class it extends", () => {
     const adapter = new CustomEmail();
     expect(shapeOf(adapter)).toEqual({ kind: ElementKind.Email, array: false });
-    expect(adapter.render("Email")).toBe("custom Email");
+    expect(adapter.show("Email")).toBe("custom Email");
   });
 
   it("throws UnsupportedTypeError for a type that its tag can't have", () => {
@@ -211,11 +203,11 @@ describe("the types of a field, inferred from its adapter", () => {
     });
   });
 
-  it("the form gives the adapter of each field, and its shape says what `render` takes", () => {
+  it("the form gives the adapter of each field, and its shape keeps its type", () => {
     const Adapter = new CustomEmail();
     const form = createTypedForm<{ email: string }>()({ fields: { email: { Adapter, toPayload: ({ controlValue }) => controlValue } } });
     expect(form.adapterOf("email")).toBe(Adapter);
-    expectTypeOf<ShapeOf<CustomEmail>["context"]>().toEqualTypeOf<string>();
+    expectTypeOf<ShapeOf<CustomEmail>["adapter"]>().toEqualTypeOf<CustomEmail>();
   });
 
   it("rejects what doesn't fit the adapter", () => {
@@ -261,12 +253,11 @@ describe("the types of a field, inferred from its adapter", () => {
   });
 
   it("rejects a fieldset that reads another element", () => {
-    class Wrong extends FieldsetComponentAdapter<"email", FakeElement<SelectSnapshot>, string, string> {
+    class Wrong extends FieldsetComponentAdapter<"email", FakeElement<SelectSnapshot>> {
       // @ts-expect-error an email is read from an input, not from a select
       read = read<SelectSnapshot>;
       focus = focus;
       blur = blur;
-      render = (label: string) => label;
     }
     expect(Wrong).toBeTypeOf("function");
   });
