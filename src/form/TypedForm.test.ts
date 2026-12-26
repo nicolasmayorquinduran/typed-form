@@ -1,11 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
-import { ElementAdapter, type ElementHandle, type FrameworkAdapters } from "../element/adapter.js";
+import {
+  FieldsetComponentAdapter,
+  InputComponentAdapter,
+  SelectComponentAdapter,
+  TextareaComponentAdapter,
+} from "../component/ComponentAdapter.js";
+import type { FieldsetType, InputType, SelectType } from "../component/types.js";
+import type { ElementHandle } from "../element/adapter.js";
 import type { InputSnapshot, SelectSnapshot, TextareaSnapshot } from "../element/snapshots.js";
 import { ElementKind } from "../element/types.js";
 import { DuplicateKeyError, KindMismatchError, PayloadError, SubscriptionLoopError, ToPayloadError } from "../errors.js";
 import { ValidationResultEnum } from "../validation/types.js";
-import { createTypedForm } from "./TypedForm.js";
-import type { FieldsConfig } from "./types.js";
+import { createTypedForm, defineFields } from "./TypedForm.js";
 
 // What the form adds: it creates the controls, combines them, runs the subscriptions and creates the payload.
 // What each control does is in its own tests.
@@ -20,13 +26,33 @@ interface Elements {
   readonly select: SelectSnapshot & Partial<ElementHandle>;
 }
 
-const nothing = () => {};
+class Input<Type extends InputType> extends InputComponentAdapter<Type, Elements["input"], null, string> {
+  read({ focus: _focus, blur: _blur, ...snapshot }: Elements["input"]) { return snapshot; }
+  focus(element: Elements["input"], options?: FocusOptions) { element.focus?.(options); }
+  blur(element: Elements["input"]) { element.blur?.(); }
+  render() { return "input"; }
+}
 
-const adapters: FrameworkAdapters<Elements> = {
-  input: ({ focus = nothing, blur = nothing, ...snapshot }) => new ElementAdapter(snapshot, { focus, blur }),
-  textarea: ({ focus = nothing, blur = nothing, ...snapshot }) => new ElementAdapter(snapshot, { focus, blur }),
-  select: ({ focus = nothing, blur = nothing, ...snapshot }) => new ElementAdapter(snapshot, { focus, blur }),
-};
+class Textarea extends TextareaComponentAdapter<Elements["textarea"], null, string> {
+  read({ focus: _focus, blur: _blur, ...snapshot }: Elements["textarea"]) { return snapshot; }
+  focus(element: Elements["textarea"], options?: FocusOptions) { element.focus?.(options); }
+  blur(element: Elements["textarea"]) { element.blur?.(); }
+  render() { return "textarea"; }
+}
+
+class Select<Type extends SelectType> extends SelectComponentAdapter<Type, Elements["select"], null, string> {
+  read({ focus: _focus, blur: _blur, ...snapshot }: Elements["select"]) { return snapshot; }
+  focus(element: Elements["select"], options?: FocusOptions) { element.focus?.(options); }
+  blur(element: Elements["select"]) { element.blur?.(); }
+  render() { return "select"; }
+}
+
+class Fieldset<Type extends FieldsetType> extends FieldsetComponentAdapter<Type, Elements["input"], null, string> {
+  read({ focus: _focus, blur: _blur, ...snapshot }: Elements["input"]) { return snapshot; }
+  focus(element: Elements["input"], options?: FocusOptions) { element.focus?.(options); }
+  blur(element: Elements["input"]) { element.blur?.(); }
+  render() { return "fieldset"; }
+}
 
 const emptyInput: Elements["input"] = {
   disabled: false,
@@ -55,14 +81,14 @@ interface User {
   emails: string[];
 }
 
-const fields = {
+const fields = defineFields<User>()({
   name: {
-    kind: ElementKind.Text,
+    Adapter: new Input({ type: "text" }),
     toPayload: ({ controlValue }) => controlValue,
     rules: { required: { parameter: true, message: "Tell us your name" } },
   },
   age: {
-    kind: ElementKind.Number,
+    Adapter: new Input({ type: "number" }),
     toPayload: ({ controlValue }) => {
       if (Number.isNaN(controlValue)) throw new ToPayloadError("age is empty");
       return controlValue;
@@ -70,14 +96,13 @@ const fields = {
     rules: { min: { parameter: 18, message: "Adults only" } },
   },
   emails: {
-    kind: ElementKind.Email,
-    array: true,
+    Adapter: new Fieldset({ type: "email" }),
     toPayload: ({ controlValue }) => controlValue.map((item) => item.controlValue),
     arrayRules: { maxLength: { parameter: 2, message: "Two at most" } },
   },
-} satisfies FieldsConfig<User>;
+});
 
-const user = createTypedForm<User>()({ adapters, fields });
+const user = createTypedForm<User>()({ fields });
 
 describe("TypedForm", () => {
   describe("a new form", () => {
@@ -93,12 +118,11 @@ describe("TypedForm", () => {
       expect(user.controls.name.validationState.errorsState.required?.message).toBe("Tell us your name");
     });
 
-    it("reads each element with the adapter of its tag", () => {
+    it("reads each element with the adapter of its field", () => {
       const form = createTypedForm<{ comments: string; color: string }>()({
-        adapters,
         fields: {
-          comments: { kind: ElementKind.Textarea, toPayload: ({ value }) => value },
-          color: { kind: ElementKind.Select, toPayload: ({ value }) => value },
+          comments: { Adapter: new Textarea(), toPayload: ({ value }) => value },
+          color: { Adapter: new Select({ type: "select-one" }), toPayload: ({ value }) => value },
         },
       })
         .updateField("comments", { disabled: false, value: "hello" })
@@ -152,8 +176,7 @@ describe("TypedForm", () => {
       const red: Elements["input"] = { ...emptyInput, type: "radio", value: "red" };
       const green: Elements["input"] = { ...red, value: "green" };
       const form = createTypedForm<{ color: string }>()({
-        adapters,
-        fields: { color: { kind: ElementKind.RadioGroup, toPayload: ({ value }) => value } },
+        fields: { color: { Adapter: new Fieldset({ type: "radio" }), toPayload: ({ value }) => value } },
       })
         .updateField("color", red)
         .updateField("color", green)
@@ -254,8 +277,7 @@ describe("TypedForm", () => {
 
     it("is NotApplicable when no field has anything to check", () => {
       const form = createTypedForm<{ nickname: string }>()({
-        adapters,
-        fields: { nickname: { kind: ElementKind.Text, toPayload: ({ value }) => value } },
+        fields: { nickname: { Adapter: new Input({ type: "text" }), toPayload: ({ value }) => value } },
       });
       expect(form.result).toBe(NotApplicable);
     });
@@ -296,10 +318,9 @@ describe("TypedForm", () => {
 
     it("has the custom rules that fail among the reasons", () => {
       const form = createTypedForm<{ nickname: string }>()({
-        adapters,
         fields: {
           nickname: {
-            kind: ElementKind.Text,
+            Adapter: new Input({ type: "text" }),
             toPayload: ({ value }) => value,
             customRules: [{ name: "notAdmin", validate: () => Invalid, message: "Choose another one" }],
           },
@@ -317,10 +338,9 @@ describe("TypedForm", () => {
 
     it("does not catch any other error of toPayload: it is a bug", () => {
       const form = createTypedForm<{ nickname: string }>()({
-        adapters,
         fields: {
           nickname: {
-            kind: ElementKind.Text,
+            Adapter: new Input({ type: "text" }),
             toPayload: () => {
               throw new TypeError("a bug");
             },
@@ -334,8 +354,7 @@ describe("TypedForm", () => {
     it("does not call toPayload for an invalid field, but does for a disabled one", () => {
       const toPayload = vi.fn(({ value }: { value: string }) => value);
       const form = createTypedForm<{ nickname: string }>()({
-        adapters,
-        fields: { nickname: { kind: ElementKind.Text, toPayload, rules: { minLength: { parameter: 5 } } } },
+        fields: { nickname: { Adapter: new Input({ type: "text" }), toPayload, rules: { minLength: { parameter: 5 } } } },
       });
       expect(form.updateField("nickname", adaName).getPayload()).toBeInstanceOf(PayloadError);
       expect(toPayload).not.toHaveBeenCalled();
@@ -384,16 +403,15 @@ describe("TypedForm", () => {
       license: string;
     }
 
-    const orderFields = {
-      total: { kind: ElementKind.Number, toPayload: ({ controlValue }) => controlValue },
-      shipping: { kind: ElementKind.Number, toPayload: ({ controlValue }) => controlValue },
-      license: { kind: ElementKind.Text, toPayload: ({ controlValue }) => controlValue },
-    } satisfies FieldsConfig<Order>;
+    const orderFields = defineFields<Order>()({
+      total: { Adapter: new Input({ type: "number" }), toPayload: ({ controlValue }) => controlValue },
+      shipping: { Adapter: new Input({ type: "number" }), toPayload: ({ controlValue }) => controlValue },
+      license: { Adapter: new Input({ type: "text" }), toPayload: ({ controlValue }) => controlValue },
+    });
 
     const total200: Elements["input"] = { ...emptyAge, value: "200" };
 
     const order = createTypedForm<Order>()({
-      adapters,
       fields: orderFields,
       subscriptions: {
         shipping: ({ on }) => {
@@ -438,7 +456,6 @@ describe("TypedForm", () => {
     it("do not run when something else changes", () => {
       const react = vi.fn();
       const form = createTypedForm<Order>()({
-        adapters,
         fields: orderFields,
         subscriptions: {
           shipping: ({ on }) => {
@@ -463,7 +480,6 @@ describe("TypedForm", () => {
     it("see every change of the same call, never half of them", () => {
       const seen = vi.fn();
       createTypedForm<Order>()({
-        adapters,
         fields: orderFields,
         subscriptions: {
           license: ({ on }) => {
@@ -479,11 +495,10 @@ describe("TypedForm", () => {
 
     it("can trigger others, whatever the order they are written in", () => {
       const form = createTypedForm<{ a: number; b: number; c: number }>()({
-        adapters,
         fields: {
-          a: { kind: ElementKind.Number, toPayload: ({ controlValue }) => controlValue },
-          b: { kind: ElementKind.Number, toPayload: ({ controlValue }) => controlValue },
-          c: { kind: ElementKind.Number, toPayload: ({ controlValue }) => controlValue },
+          a: { Adapter: new Input({ type: "number" }), toPayload: ({ controlValue }) => controlValue },
+          b: { Adapter: new Input({ type: "number" }), toPayload: ({ controlValue }) => controlValue },
+          c: { Adapter: new Input({ type: "number" }), toPayload: ({ controlValue }) => controlValue },
         },
         subscriptions: {
           c: ({ on }) => on("b", "controlValue", (b, c) => c.setControlValue(b + 1)),
@@ -496,11 +511,10 @@ describe("TypedForm", () => {
 
     it("throw SubscriptionLoopError when they never settle, with the fields involved", () => {
       const form = createTypedForm<{ a: number; b: number; c: string }>()({
-        adapters,
         fields: {
-          a: { kind: ElementKind.Number, toPayload: ({ controlValue }) => controlValue },
-          b: { kind: ElementKind.Number, toPayload: ({ controlValue }) => controlValue },
-          c: { kind: ElementKind.Text, toPayload: ({ controlValue }) => controlValue },
+          a: { Adapter: new Input({ type: "number" }), toPayload: ({ controlValue }) => controlValue },
+          b: { Adapter: new Input({ type: "number" }), toPayload: ({ controlValue }) => controlValue },
+          c: { Adapter: new Input({ type: "text" }), toPayload: ({ controlValue }) => controlValue },
         },
         subscriptions: {
           a: ({ on }) => on("b", "controlValue", (b, a) => a.setControlValue(b + 1)),
@@ -514,12 +528,10 @@ describe("TypedForm", () => {
 
     it("can watch a field and change the rules of an array field", () => {
       const form = createTypedForm<{ isTeam: boolean; members: string[] }>()({
-        adapters,
         fields: {
-          isTeam: { kind: ElementKind.Checkbox, toPayload: ({ checked }) => checked },
+          isTeam: { Adapter: new Input({ type: "checkbox" }), toPayload: ({ checked }) => checked },
           members: {
-            kind: ElementKind.Text,
-            array: true,
+            Adapter: new Fieldset({ type: "text" }),
             toPayload: ({ controlValue }) => controlValue.map((item) => item.controlValue),
           },
         },

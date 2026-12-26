@@ -12,6 +12,7 @@ import {
   PayloadError,
   SubscriptionLoopError,
   ToPayloadError,
+  UnsupportedTypeError,
   type PayloadErrorReason,
 } from "./errors.js";
 
@@ -26,6 +27,7 @@ describe("library errors", () => {
     [new PayloadError([{ field: "age", rule: "required" }]), PayloadError, FormModelErrorCode.InvalidPayload],
     [new SubscriptionLoopError(["age"]), SubscriptionLoopError, FormModelErrorCode.SubscriptionLoop],
     [new ToPayloadError("age is empty"), ToPayloadError, FormModelErrorCode.ToPayload],
+    [new UnsupportedTypeError("input", "submit"), UnsupportedTypeError, FormModelErrorCode.UnsupportedType],
   ])("%s can be caught by its class, by the base class, or by its code", (error, ErrorClass, code) => {
     expect(error).toBeInstanceOf(ErrorClass);
     expect(error).toBeInstanceOf(FormModelError);

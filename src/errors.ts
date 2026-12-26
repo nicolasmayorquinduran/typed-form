@@ -12,6 +12,7 @@ export enum FormModelErrorCode {
   KindMismatch = "KindMismatch",
   SubscriptionLoop = "SubscriptionLoop",
   ToPayload = "ToPayload",
+  UnsupportedType = "UnsupportedType",
 }
 
 /**
@@ -121,6 +122,23 @@ export class SubscriptionLoopError extends FormModelError {
 export class ToPayloadError extends FormModelError {
   override readonly name = "ToPayloadError";
   readonly code = FormModelErrorCode.ToPayload;
+}
+
+/** The `type` of a component adapter is not one that its tag can have. */
+export class UnsupportedTypeError extends FormModelError {
+  override readonly name = "UnsupportedTypeError";
+  readonly code = FormModelErrorCode.UnsupportedType;
+
+  constructor(
+    readonly tag: "input" | "select" | "fieldset",
+    readonly type: string,
+  ) {
+    super(
+      tag === "input" && type === "radio"
+        ? `A radio is always part of a group: use a fieldset adapter with the type "radio".`
+        : `The type "${type}" is not supported in a component adapter with the tag "${tag}".`,
+    );
+  }
 }
 
 /** One reason why the payload cannot be created. */

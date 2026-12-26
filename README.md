@@ -9,7 +9,7 @@
 
 ## Overview
 
-`typed-form` keeps form state, validation rules and payload construction in a pure TypeScript layer that knows nothing about the DOM or about any framework. A framework integration (React, Vue, Svelte, plain DOM) gives the library snapshots of its elements and renders the immutable state it gets back.
+`typed-form` keeps form state, validation rules and payload construction in a pure TypeScript layer that knows nothing about the DOM or about any framework. A framework integration (React, Vue, Svelte, plain DOM) gives the library an adapter for each kind of component, which renders it and reads its element, and shows the immutable state it gets back.
 
 The library follows the browser's model: validation rules belong to the element kind, empty optional fields pass, and disabled fields are not validated. Every field is typed end to end, from its config through to the payload DTO.
 
@@ -32,13 +32,13 @@ npm install @developing-out-of-curiosity-ts/typed-form
 The library only takes elements in and gives immutable state out. It never reads a live element, never writes to one, and never detects mounting. The framework keeps controls in sync with its elements and decides how to render the state.
 
 ```
-framework event ──▶ adapter (frozen snapshot) ──▶ TypedForm / FormControl recalculate ──▶ new immutable state ──▶ framework renders
+framework event ──▶ component adapter reads a frozen snapshot ──▶ TypedForm / FormControl recalculate ──▶ new immutable state ──▶ framework renders
 ```
 
 ### One field, end to end
 
 ```
-element ─▶ adapters[tag](element) ─▶ ElementAdapter { snapshot, handle }      (framework package)
+element ─▶ fields[name].Adapter.read(element) ─▶ ElementAdapter { snapshot, handle }
         ─▶ FormControl subclass for the kind ─▶ controlValue + context        (core)
         ─▶ ValidationsTemplate.validate(controlValue, context) + custom rules(data)
         ─▶ toPayload(data) ─▶ Payload[K]                                      (TypedForm.getPayload)
@@ -48,7 +48,7 @@ element ─▶ adapters[tag](element) ─▶ ElementAdapter { snapshot, handle }
 
 | Layer | Knows about | Responsible for |
 |---|---|---|
-| **Framework package** | its own elements | one reader per tag (`input`, `textarea`, `select`) that builds a snapshot and an `ElementHandle`; calling `updateField` / `removeElement`; rendering from the control's state and `attributes` |
+| **Framework package** | its own elements | one [component adapter](#component-adapters) per tag (`input`, `textarea`, `select`, `fieldset`), with its `render`, `read`, `focus` and `blur`; calling `updateField` / `removeElement`; rendering from the control's state and `attributes` |
 | **`kinds`** (core, closed) | element kinds | the single list that gives each kind its tag, its `FormControl` subclass, and its rules and value types |
 | **`FormControl`** (core) | one field's kind | building its typed value and validation context, field state (touched, focused, initial value) |
 | **`ValidationsTemplate`** (core) | one value family | evaluating rules against the value type of its family (`string`, `number`, `boolean`…) |
@@ -65,8 +65,8 @@ element ─▶ adapters[tag](element) ─▶ ElementAdapter { snapshot, handle }
 ## Quick start
 
 ```ts
-import { createTypedForm, ElementKind, ValidationResultEnum } from "@developing-out-of-curiosity-ts/typed-form";
-import { reactAdapters } from "some-react-integration"; // framework package
+import { createTypedForm, ValidationResultEnum } from "@developing-out-of-curiosity-ts/typed-form";
+import { InputAdapter, SelectAdapter } from "some-integration"; // framework package
 
 interface User {
   age: number;
@@ -77,29 +77,28 @@ interface User {
 }
 
 const form = createTypedForm<User>()({
-  adapters: reactAdapters,
   fields: {
     age: {
-      kind: ElementKind.Number,
-      toPayload: ({ controlValue }) => controlValue, // a number: typed by the kind
+      Adapter: new InputAdapter({ type: "number" }),
+      toPayload: ({ controlValue }) => controlValue, // a number: inferred from the adapter
       rules: { required: { parameter: true }, min: { parameter: 18, message: "Adults only" } },
     },
     email: {
-      kind: ElementKind.Email,
+      Adapter: new InputAdapter({ type: "email" }),
       toPayload: ({ controlValue }) => controlValue,
       rules: { required: { parameter: true }, type: { message: "Invalid email" } },
     },
     role: {
-      kind: ElementKind.Select,
+      Adapter: new SelectAdapter({ type: "select-one" }),
       toPayload: ({ controlValue }) => controlValue || undefined,
     },
     password: {
-      kind: ElementKind.Password,
+      Adapter: new InputAdapter({ type: "password" }),
       toPayload: ({ controlValue }) => controlValue,
       rules: { required: { parameter: true }, minLength: { parameter: 8 } },
     },
     confirmPassword: {
-      kind: ElementKind.Password,
+      Adapter: new InputAdapter({ type: "password" }),
       toPayload: ({ controlValue }) => controlValue,
     },
   },
@@ -123,13 +122,13 @@ next.controls.age.validationState.result;           // ValidationResultEnum
 next.getPayload();                                  // User | PayloadError
 ```
 
-You give `createTypedForm` the payload type; the element types and each field's `kind` are inferred from the config. TypeScript can't infer some type arguments while others are given in the same call, hence the extra `()`. Each field's `kind` then narrows its `rules`, `controlValue`, `setControlValue` values and `updateField` element type.
+You give `createTypedForm` the payload type; each field's kind is inferred from its `Adapter`. TypeScript can't infer some type arguments while others are given in the same call, hence the extra `()`. The kind then narrows the field's `rules`, `controlValue` and `setControlValue` values, and the adapter decides which element `updateField` takes.
 
-To declare the fields separately, use `satisfies`. A type annotation (`const fields: FieldsConfig<User> = …`) compiles, but loses each field's kind:
+To declare the fields separately, use `defineFields`. In a plain object, TypeScript wouldn't know what each `toPayload` receives:
 
 ```ts
-const fields = { /* … */ } satisfies FieldsConfig<User>;
-const form = createTypedForm<User>()({ adapters: reactAdapters, fields });
+const fields = defineFields<User>()({ /* … */ });
+const form = createTypedForm<User>()({ fields });
 ```
 
 ---
@@ -138,7 +137,15 @@ const form = createTypedForm<User>()({ adapters: reactAdapters, fields });
 
 ### Element kinds
 
-Each field declares its `kind` with the exported `ElementKind` enum (plain strings are not accepted). The set of kinds is closed.
+Each field has a kind, one of the `ElementKind` enum. You don't write it: it's inferred from the field's [adapter](#component-adapters). The set of kinds is closed.
+
+| Adapter | Kind |
+|---|---|
+| input, `{ type: "email" }` | the one of its `type`. A radio isn't allowed: it's always part of a group |
+| textarea | `Textarea` |
+| select, `{ type: "select-one" }` or `{ type: "select-multiple" }` | `Select` or `SelectMultiple` |
+| fieldset, `{ type: "radio" }` | `RadioGroup` |
+| fieldset, with any other `type` | an [array field](#array-fields) of that kind. Besides the types of an input, it takes `"textarea"`, `"select-one"` and `"select-multiple"` |
 
 | Kind | Tag read | Value family | Validation set |
 |---|---|---|---|
@@ -152,18 +159,18 @@ Each field declares its `kind` with the exported `ElementKind` enum (plain strin
 | `SelectMultiple` | select | options | `MultipleOptionValidations` |
 | `RadioGroup` | input (one per option) | options | `SingleOptionValidations` |
 
-If a snapshot's `type` (or a select's `multiple`) doesn't match the declared kind, `updateField` throws a `KindMismatchError`.
+If a snapshot's `type` (or a select's `multiple`) doesn't match the field's kind, `updateField` throws a `KindMismatchError`.
 
 ### Field config
 
 ```ts
 interface FieldConfig<Payload, K, Kind> {
-  kind: Kind;
+  Adapter: AnyComponentAdapter;                      // renders the field and reads its element; decides Kind
   toPayload(data: ControlData<Kind>): Payload[K];    // required: converts the value to the DTO's type
   rules?: RulesFor<Kind>;                            // only the rules of this kind's validation set
   customRules?: CustomRule<Kind>[];                  // custom rules about this field
 }
-// With `array: true`, the field repeats its kind: see Array fields
+// With a fieldset adapter, the field repeats its kind: see Array fields
 ```
 
 `toPayload` is required because two fields of the same kind can map to different types (a `Date` input can become a `Date` or an ISO string). Each rule is `{ parameter, message? }`: the rule holds no value, the control passes its own. Built-in checks only take `{ message? }`.
@@ -237,19 +244,22 @@ interface ValidationContext {
 
 Each rule also receives every rule configured for the field, because some depend on another one: `step` counts from `min`, and `min` and `max` need each other to recognize an overnight range.
 
-### Element adapters
+### Component adapters
 
-The core provides one concrete, immutable `ElementAdapter`: a frozen snapshot plus an optional `ElementHandle`. Framework packages don't subclass anything. They supply one reader per tag:
+A component adapter is everything a framework does with the component of a field. The core has one abstract class per tag: `InputComponentAdapter`, `TextareaComponentAdapter`, `SelectComponentAdapter` and `FieldsetComponentAdapter`.
 
-```ts
-interface FrameworkAdapters<Elements> {
-  input(element: Elements["input"]): InputAdapter;
-  textarea(element: Elements["textarea"]): TextareaAdapter;
-  select(element: Elements["select"]): SelectAdapter;
-}
-```
+| Member | Written by | |
+|---|---|---|
+| `componentEntries` | the app, in the config | what decides the kind: its `type` (a textarea has none). It can't change while the form exists |
+| `render(context)` | the framework, or the app for its own component | the core never calls it. The framework decides what `context` is |
+| `read(element)` | the framework | the element's snapshot |
+| `focus(element, options?)`, `blur(element)` | the framework | act on the element |
 
-`ElementHandle` (`focus`, `blur`) is how the form keeps framework features for imperative commands. Snapshots are per tag:
+A framework package extends each class once. An app extends the framework's class and only writes `render`.
+
+**An adapter never keeps an element or a value.** The same instance is shared by every form and every item that uses it, so its methods receive the element. In a fieldset that is each input, not the `<fieldset>`.
+
+With each reading, the core creates an `ElementAdapter`: a frozen snapshot plus an `ElementHandle` that reaches that element. Controls hold it; framework packages never create it. `ElementHandle` (`focus`, `blur`) is how the form keeps framework features for imperative commands. Snapshots are per tag:
 
 | Snapshot | Properties |
 |---|---|
@@ -271,19 +281,17 @@ A radio group is several `<input>`s that share a `name`, like the browser's `Rad
 
 ### Array fields
 
-A field with `array: true` repeats one kind: several emails, several files, or a list of checkboxes (there is no separate kind for a checkbox group). Every kind can be repeated except `RadioGroup`.
+A field with a fieldset adapter repeats one kind: several emails, several files, or a list of checkboxes (there is no separate kind for a checkbox group). With `type: "radio"` it isn't an array: a [radio group](#radio-groups) has a single value.
 
 ```ts
 emails: {
-  kind: ElementKind.Email,
-  array: true,
+  Adapter: new FieldsetAdapter({ type: "email" }),
   rules: { type: { message: "Invalid email" } },                              // each item
   arrayRules: { required: { parameter: true }, maxLength: { parameter: 5 } }, // the list
   toPayload: ({ items }) => items.map((item) => item.controlValue),
 },
 colors: {
-  kind: ElementKind.Checkbox,
-  array: true,
+  Adapter: new FieldsetAdapter({ type: "checkbox" }),
   arrayRules: { minLength: { parameter: 2, message: "Choose two or more" } },
   toPayload: ({ items }) => items.filter((item) => item.checked).map((item) => String(item.key)),
 },
@@ -308,7 +316,7 @@ The immutable state of one field. It doesn't know about `Payload`.
 
 | Member | Description |
 |---|---|
-| `name`, `kind` | the payload key and the declared kind |
+| `name`, `kind` | the payload key and the field's kind |
 | `validators` | the kind's validation set, created with this field's rules (see [Validation context](#validation-context)) |
 | `validationState` | `{ result, errorsState, customErrors }` |
 | `controlValue`, `initialControlValue`, `hasChanged` | see [Values](#values) |
@@ -329,9 +337,10 @@ The immutable state of one field. It doesn't know about `Payload`.
 | `result` | `ValidationResultEnum` combining every field |
 | `isTouched`, `hasChanged` | `true` when at least one field is |
 | `controls` | one control per field, typed by its kind (a `FormArrayControl` for array fields) |
+| `adapterOf(field)` | the [component adapter](#component-adapters) of a field, for the framework package to render it |
 | `getPayload()` | the complete `Payload`, or a [`PayloadError`](#payload) with the reasons |
 | `getPartialPayload()` | always an object; fields that are invalid, or that `toPayload` couldn't convert, are `undefined` |
-| `updateField(field, element)` | reads the element with its tag's adapter and updates that control |
+| `updateField(field, element)` | reads the element with the field's adapter and updates that control |
 | `removeElement(field, element?)` | the framework unmounted an element |
 | `addItem(field, key, value?)` / `removeItem(field, key)` | only for [array fields](#array-fields) |
 | `markFocused(field)` / `markBlurred(field)` / `markTouched(field)` / `markAllTouched()` | interaction state changes |
@@ -516,7 +525,6 @@ A field can react to the others: change its rules, its value or anything else it
 
 ```ts
 createTypedForm<Order>()({ // interface Order { age: number; license: string; total: number; shipping: number }
-  adapters: reactAdapters,
   fields,
   subscriptions: {
     license: ({ on }) => {
@@ -564,10 +572,11 @@ The library throws only for mistakes in the app or in the framework integration.
 | `InvalidLimitError` | the `min` or `max` of a time field isn't a real date or time, or is written for another kind (`"08:30"` in a date field) | `limit`, `kind` (only when it's for another kind) |
 | `InvalidPatternError` | a `pattern` rule isn't a valid regular expression | `pattern` |
 | `InvalidStepError` | a `step` rule isn't a finite number greater than 0 | `step` |
-| `KindMismatchError` | the element isn't of the kind its field declares | `field`, `kind`, `received` |
+| `KindMismatchError` | the element isn't of its field's kind | `field`, `kind`, `received` |
 | `PayloadError` | never thrown: `getPayload()` returns it when the payload can't be created | `reasons` |
 | `SubscriptionLoopError` | some subscriptions trigger each other without end | `fields` |
 | `ToPayloadError` | your `toPayload` throws it when it can't convert a value | the message |
+| `UnsupportedTypeError` | the `type` of a component adapter isn't one its tag can have. TypeScript already prevents it | `tag`, `type` |
 
 ```ts
 try {
@@ -583,26 +592,31 @@ try {
 
 ## Writing a framework integration
 
-A framework package supplies a reader per tag, then calls the form from its event handlers.
+A framework package extends the class of each tag, then calls the form from its event handlers. For example, the input of a DOM framework:
 
 ```ts
-import { ElementAdapter, type FrameworkAdapters } from "@developing-out-of-curiosity-ts/typed-form";
+import { InputComponentAdapter, type InputType } from "@developing-out-of-curiosity-ts/typed-form";
 
-const handle = (el: HTMLElement) => ({ focus: (o?: FocusOptions) => el.focus(o), blur: () => el.blur() });
+export class InputAdapter<Type extends InputType> extends InputComponentAdapter<Type, HTMLInputElement, InputContext, Output> {
+  read(el: HTMLInputElement) {
+    return {
+      disabled: el.disabled, type: el.type, value: el.value,
+      badInput: el.validity.badInput, checked: el.checked, files: [...(el.files ?? [])],
+    };
+  }
+  focus(el: HTMLInputElement, options?: FocusOptions) { el.focus(options); }
+  blur(el: HTMLInputElement) { el.blur(); }
+  render(context: InputContext): Output { /* the framework's own <input> */ }
+}
+```
 
-export const domAdapters: FrameworkAdapters<{
-  input: HTMLInputElement; textarea: HTMLTextAreaElement; select: HTMLSelectElement;
-}> = {
-  input: (el) => new ElementAdapter({
-    disabled: el.disabled, type: el.type, value: el.value,
-    badInput: el.validity.badInput, checked: el.checked, files: [...(el.files ?? [])],
-  }, handle(el)),
-  textarea: (el) => new ElementAdapter({ disabled: el.disabled, value: el.value }, handle(el)),
-  select: (el) => new ElementAdapter({
-    disabled: el.disabled, multiple: el.multiple,
-    options: [...el.options].map((o) => ({ value: o.value, selected: o.selected, disabled: o.disabled })),
-  }, handle(el)),
-};
+An app that has its own component only writes `render`:
+
+```ts
+class EmailAdapter extends InputAdapter<"email"> {
+  constructor() { super({ type: "email" }); }
+  override render(context: InputContext) { /* its component */ }
+}
 ```
 
 The integration is responsible for:
@@ -632,7 +646,11 @@ src/
   element/               # Framework-agnostic element contracts
     types.ts             # ElementKind and value families
     snapshots.ts         # Per-tag snapshots
-    adapter.ts           # ElementAdapter, ElementHandle, FrameworkAdapters
+    adapter.ts           # ElementAdapter, ElementHandle
+  component/             # What a framework extends
+    ComponentAdapter.ts  # ComponentAdapter and its class per tag
+    types.ts             # The kind of each `type`
+    shape.ts             # The kind inferred from an adapter, and how the core reads with it
   kind/                  # Kind → tag, control and validation set
     types.ts             # RulesFor, ControlValueFor, TagFor, … derived from kinds
     createControl.ts     # The empty control of any kind
@@ -646,7 +664,7 @@ src/
     types.ts             # FieldConfig, CustomRule, TypedFormConfig, …
     state.ts             # The controls of a form and its subscriptions
     reasons.ts           # Why a field has no payload
-    TypedForm.ts         # TypedForm, createTypedForm
+    TypedForm.ts         # TypedForm, createTypedForm, defineFields
 ```
 
 ---

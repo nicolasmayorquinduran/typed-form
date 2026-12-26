@@ -1,34 +1,29 @@
 import type { ElementKind, ItemKind } from "../element/types.js";
-import type { ElementsByTag, FrameworkAdapters } from "../element/adapter.js";
+import type { AnyComponentAdapter } from "../component/ComponentAdapter.js";
+import type { FieldShape, ShapeOf } from "../component/shape.js";
 import type { FormArrayControl } from "../control/FormArrayControl.js";
 import type { FormControl } from "../control/FormControl.js";
 import type { ArrayControlData, ArrayCustomRule, ArrayItem, ArrayRules, CustomRule } from "../control/types.js";
 import type { ItemKey } from "../validation/types.js";
-import type { ControlData, ControlValueFor, RulesFor, TagFor } from "../kind/types.js";
-
-/** What decides the type of a field's value: its kind, and whether it is an array. */
-export interface FieldShape {
-  readonly kind: ElementKind;
-  readonly array?: boolean;
-}
+import type { ControlData, ControlValueFor, RulesFor } from "../kind/types.js";
 
 export type FieldShapes<Payload> = { readonly [K in keyof Payload]-?: FieldShape };
 
-/** The shapes of a config, from the kinds and the `array` flags inferred separately. */
-export type ShapesOf<Payload, Kinds extends { readonly [K in keyof Payload]-?: ElementKind }, Arrays> = {
-  readonly [K in keyof Payload]-?: {
-    readonly kind: Kinds[K];
-    readonly array: K extends keyof Arrays ? ([Arrays[K]] extends [true] ? true : false) : false;
-  };
+/** The adapter of every field. */
+export type FieldAdapters<Payload> = { readonly [K in keyof Payload]-?: AnyComponentAdapter };
+
+/** The shapes of a config, inferred from the adapters. */
+export type ShapesOf<Payload, Adapters extends FieldAdapters<Payload>> = {
+  readonly [K in keyof Payload]-?: ShapeOf<Adapters[K]>;
 };
 
 export interface FieldConfig<Payload, K extends keyof Payload, Kind extends ElementKind> {
-  readonly kind: Kind;
-  readonly array?: false;
+  /** Renders the field and reads its element. The field's kind is inferred from it. */
+  readonly Adapter: AnyComponentAdapter;
   /** Only array fields have rules about the list. */
   readonly arrayRules?: never;
   /**
-   * Turns the control's data (typed by `kind`) into the type the payload declares for this field. Not
+   * Turns the control's data (typed by its kind) into the type the payload declares for this field. Not
    * called for an invalid field. Throw a `ToPayloadError` when the value cannot be converted.
    */
   toPayload(data: ControlData<Kind>): Payload[K];
@@ -37,11 +32,10 @@ export interface FieldConfig<Payload, K extends keyof Payload, Kind extends Elem
   readonly customRules?: readonly CustomRule<Kind>[];
 }
 
-/** A field that repeats one kind: several emails, a list of checkboxes… */
+/** A field with a fieldset, which repeats one kind: several emails, a list of checkboxes… */
 export interface ArrayFieldConfig<Payload, K extends keyof Payload, Kind extends ItemKind> {
-  /** The kind of every item. */
-  readonly kind: Kind;
-  readonly array: true;
+  /** Renders the list and reads the element of each item. */
+  readonly Adapter: AnyComponentAdapter;
   toPayload(data: ArrayControlData<Kind>): Payload[K];
   /** The rules of each item. */
   readonly rules?: RulesFor<Kind>;
@@ -50,13 +44,19 @@ export interface ArrayFieldConfig<Payload, K extends keyof Payload, Kind extends
   readonly customRules?: readonly ArrayCustomRule<Kind>[];
 }
 
-/** Union over every kind, discriminated by `kind` and `array`. */
-export type FieldConfigFor<Payload, K extends keyof Payload> =
-  | { [Kind in ElementKind]: FieldConfig<Payload, K, Kind> }[ElementKind]
-  | { [Kind in ItemKind]: ArrayFieldConfig<Payload, K, Kind> }[ItemKind];
+/** The config of one field whose shape is already known. */
+export type FieldConfigOf<Payload, K extends keyof Payload, Shape extends FieldShape> = Shape["array"] extends true
+  ? ArrayFieldConfig<Payload, K, Extract<Shape["kind"], ItemKind>>
+  : FieldConfig<Payload, K, Shape["kind"]>;
 
-export type FieldsConfig<Payload> = {
-  readonly [K in keyof Payload]-?: FieldConfigFor<Payload, K>;
+/**
+ * The fields of a form. The adapters are inferred one by one, before TypeScript looks at the functions. That is
+ * how `toPayload` and `subscriptions` know the type of every field.
+ */
+export type FieldsConfig<Payload, Adapters extends FieldAdapters<Payload>> = {
+  readonly [K in keyof Adapters]: { readonly Adapter: Adapters[K] };
+} & {
+  readonly [K in keyof Payload]-?: FieldConfigOf<Payload, K, ShapeOf<Adapters[K]>>;
 };
 
 export type KindOf<Field> = Field extends { readonly kind: infer Kind extends ElementKind } ? Kind : never;
@@ -118,14 +118,8 @@ export type Subscriptions<Payload, Shapes extends FieldShapes<Payload>> = {
   readonly [Self in keyof Payload]?: (context: SubscriptionContext<Payload, Shapes, Self>) => void;
 };
 
-export interface TypedFormConfig<
-  Payload,
-  Elements extends ElementsByTag,
-  Shapes extends FieldShapes<Payload>,
-> {
-  /** Supplied by the framework package. */
-  readonly adapters: FrameworkAdapters<Elements>;
-  readonly fields: FieldsConfig<Payload>;
+export interface TypedFormConfig<Payload, Shapes extends FieldShapes<Payload>> {
+  readonly fields: { readonly [K in keyof Payload]-?: FieldConfigOf<Payload, K, Shapes[K]> };
   readonly subscriptions?: Subscriptions<Payload, Shapes>;
 }
 
@@ -139,14 +133,6 @@ export type FieldValues<Payload, Shapes extends FieldShapes<Payload>> = {
   readonly [K in keyof Payload]?: FieldValueOf<Shapes[K]>;
 };
 
-/** The framework element `updateField` accepts for a field, decided by its kind's tag. */
-export type ElementFor<
-  Payload,
-  Elements extends ElementsByTag,
-  Shapes extends FieldShapes<Payload>,
-  K extends keyof Payload,
-> = Elements[TagFor<KindOf<Shapes[K]>>];
-
 /** What `focusFirstInvalid` did, so the app can handle invalid fields that are not rendered. */
 export interface FocusInvalidResult<Payload> {
   /** The field that received focus. `undefined` when no invalid field has an element. */
@@ -158,9 +144,3 @@ export interface FocusInvalidResult<Payload> {
 export type PartialPayload<Payload> = {
   readonly [K in keyof Payload]: Payload[K] | undefined;
 };
-
-/** The config of one field whose kind is already known. */
-export type FieldConfigOf<Payload, K extends keyof Payload, Shapes extends FieldShapes<Payload>> =
-  Shapes[K]["array"] extends true
-    ? ArrayFieldConfig<Payload, K, Extract<Shapes[K]["kind"], ItemKind>>
-    : FieldConfig<Payload, K, Shapes[K]["kind"]>;
